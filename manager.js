@@ -204,9 +204,16 @@ class Manager {
       let meta = this.meta[id] || {};
       // resuming by thread id: the original record (mode/settings/cwd) is
       // keyed by the myclaude uuid from UI creation — without it the mode
-      // silently degraded to the acceptEdits default
+      // silently degraded to the acceptEdits default. Merge, don't replace:
+      // a customTitle may sit on either record (rename lands on the key the
+      // session was opened under), and replacing dropped the renamed title.
       const orig = Object.entries(this.meta).find(([k, m]) => k !== id && m.codexThreadId === id);
-      if (orig) meta = orig[1];
+      if (orig) {
+        const o = orig[1];
+        const custom = (meta.customTitle && meta.title) ? meta : (o.customTitle && o.title) ? o : null;
+        meta = { ...o, ...meta, mode: o.mode || meta.mode, settings: o.settings || meta.settings, cwd: o.cwd || meta.cwd };
+        if (custom) { meta.customTitle = true; meta.title = custom.title; }
+      }
       const inferred = codex.listProfiles().find(p => p.model && hist.model && p.model === hist.model);
       const s = this._createCodex({
         id, settings: settings || meta.settings || (inferred && inferred.file) || 'default',
@@ -545,6 +552,14 @@ class Manager {
     const s = this.sessions.get(id);
     if (s) s.title = t;
     this.meta[id] = { ...(this.meta[id] || {}), title: t, customTitle: true, updatedAt: Date.now() };
+    // codex sessions have two meta keys (myclaude uuid + thread id); stamp the
+    // custom title on both so resume via either key preserves it
+    const m = this.meta[id];
+    const siblingKey = (m.codexThreadId && m.codexThreadId !== id) ? m.codexThreadId
+      : Object.keys(this.meta).find(k => k !== id && this.meta[k].codexThreadId === id);
+    if (siblingKey && this.meta[siblingKey]) {
+      this.meta[siblingKey] = { ...this.meta[siblingKey], title: t, customTitle: true, updatedAt: Date.now() };
+    }
     this._saveMeta();
     this.notifySessions();
   }
