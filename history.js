@@ -281,6 +281,54 @@ function listSessions(limit = 80) {
   return out.slice(0, limit);
 }
 
+// Full-text session search: title hits short-circuit; otherwise stream the
+// transcript and stop at the first content hit per session (snippet only).
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(b => (b && b.type === 'text' && b.text) || '').join('\n');
+  return '';
+}
+function hitSnippet(text, i, q) {
+  const s = Math.max(0, i - 40);
+  return (s > 0 ? '…' : '') + text.slice(s, i + q.length + 80).replace(/\s+/g, ' ').trim() + '…';
+}
+async function searchSessions(q, limit = 50, titles = {}) {
+  const needle = q.toLowerCase();
+  const out = [];
+  const rollouts = codexRolloutIndex();
+  for (const s of listSessions(200)) {
+    if (out.length >= limit) break;
+    const title = titles[s.id] || s.title;
+    if ((title || '').toLowerCase().includes(needle)) { out.push({ ...s, title, where: 'title' }); continue; }
+    const file = s.engine === 'codex' ? (rollouts.get(s.id) || {}).path : findSessionFile(s.id);
+    if (!file) continue;
+    const rl = require('readline').createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    let snippet = null;
+    try {
+      for await (const line of rl) {
+        let d; try { d = JSON.parse(line); } catch { continue; }
+        let text = '';
+        if (s.engine === 'codex') {
+          const p = d.payload || {};
+          if (d.type === 'response_item' && p.type === 'message') {
+            text = (p.content || []).map(c => (c && c.text) || '').join('\n');
+            if (p.role === 'user' && isInjectedPrompt(text)) text = '';
+          } else if (d.type === 'event_msg' && p.type === 'item_completed') {
+            const t = normItemType((p.item || {}).type);
+            if (t === 'agentmessage') text = itemText(p.item || {});
+          }
+        } else if ((d.type === 'user' && !d.isMeta) || d.type === 'assistant') {
+          text = contentText(d.message && d.message.content);
+        }
+        const i = text.toLowerCase().indexOf(needle);
+        if (i >= 0) { snippet = hitSnippet(text, i, q); break; }
+      }
+    } catch {} finally { rl.close(); }
+    if (snippet) out.push({ ...s, where: 'content', snippet });
+  }
+  return out;
+}
+
 function findSessionFile(id) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
   let dirs = [];
@@ -337,4 +385,4 @@ function getMessages(id) {
   return data;
 }
 
-module.exports = { listSessions, getMessages, findSessionFile, PROJECTS_DIR };
+module.exports = { listSessions, getMessages, findSessionFile, searchSessions, PROJECTS_DIR };

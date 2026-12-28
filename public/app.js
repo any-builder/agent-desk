@@ -267,16 +267,68 @@ async function loadDirs() {
 }
 
 // ---------------- home ----------------
+// ---------------- session search ----------------
+let searchResults = null; // Map id -> hit while a query is active
+let searchQuery = '';
+let searchTimer = 0, searchSeq = 0;
+$('#search-input').addEventListener('input', e => {
+  $('#search-clear').hidden = !e.target.value;
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  searchTimer = setTimeout(() => runSearch(q), 250);
+});
+$('#search-clear').onclick = () => {
+  $('#search-input').value = '';
+  $('#search-clear').hidden = true;
+  clearTimeout(searchTimer);
+  searchSeq++;
+  searchResults = null; searchQuery = '';
+  renderHome();
+  $('#search-input').focus();
+};
+async function runSearch(q) {
+  const seq = ++searchSeq;
+  if (q.length < 2) { searchResults = null; searchQuery = ''; renderHome(); return; }
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    const d = await r.json();
+    if (seq !== searchSeq) return; // stale response
+    searchQuery = q;
+    searchResults = new Map((d.results || []).map(x => [x.id, x]));
+    renderHome();
+  } catch {}
+}
+// highlight query occurrences in an already-escaped snippet
+function markHit(text, q) {
+  const eq = esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return esc(text).replace(new RegExp(eq, 'gi'), m => '<mark>' + m + '</mark>');
+}
 function renderHome() {
   const activeBox = $('#active-section');
   activeBox.innerHTML = '';
   const active = sessionsData.active || [];
+  const list = $('#history-list');
+  list.innerHTML = '';
+  if (searchResults) {
+    const hits = [...searchResults.values()];
+    activeBox.appendChild(el('div', 'section-title', '搜索结果 · ' + hits.length));
+    if (!hits.length) activeBox.appendChild(el('div', 'empty-note', '没有匹配的会话'));
+    for (const h of hits) {
+      const a = active.find(x => x.id === h.id || x.codexThreadId === h.id);
+      const card = a ? activeCard(a) : historyCard(h);
+      const t = card.querySelector('.sc-title');
+      if (t) t.innerHTML = markHit(t.textContent, searchQuery);
+      let sn = card.querySelector('.sc-snippet');
+      if (!sn) { sn = el('div', 'sc-snippet'); card.appendChild(sn); }
+      sn.innerHTML = markHit(h.snippet || h.title || '', searchQuery);
+      list.appendChild(card);
+    }
+    return;
+  }
   if (active.length) {
     activeBox.appendChild(el('div', 'section-title', '进行中 · ' + active.length));
     for (const s of active) activeBox.appendChild(activeCard(s));
   }
-  const list = $('#history-list');
-  list.innerHTML = '';
   const hist = (sessionsData.history || []).filter(h => !active.some(a => a.id === h.id));
   if (!hist.length) { list.appendChild(el('div', 'empty-note', '还没有历史会话，点击「新建会话」开始')); return; }
   let lastGroup = '';

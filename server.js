@@ -26,6 +26,29 @@ app.get('/api/info', (req, res) => res.json({ hostname: os.hostname() }));
 
 app.get('/api/codex-profiles', (req, res) => res.json(require('./codex').listProfiles()));
 
+// user-set titles override the transcript-derived ones; codex history is
+// keyed by thread id while the rename landed on the myclaude uuid
+function customTitleMap() {
+  const out = {};
+  for (const [k, m] of Object.entries(manager.meta)) {
+    if (!m.customTitle || !m.title) continue;
+    out[k] = m.title;
+    if (m.codexThreadId) out[m.codexThreadId] = m.title;
+  }
+  return out;
+}
+
+app.get('/api/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json({ q, results: [] });
+  try {
+    const titles = customTitleMap();
+    const results = (await history.searchSessions(q, 50, titles))
+      .map(r => ({ ...r, title: titles[r.id] || r.title }));
+    res.json({ q, results });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
 app.get('/api/sessions', (req, res) => {
@@ -36,12 +59,7 @@ app.get('/api/sessions', (req, res) => {
   const threadIds = new Set(active.map(s => s.codexThreadId).filter(Boolean));
   // user-set titles override the transcript-derived ones; codex history is
   // keyed by thread id while the rename landed on the myclaude uuid
-  const customTitles = {};
-  for (const [k, m] of Object.entries(manager.meta)) {
-    if (!m.customTitle || !m.title) continue;
-    customTitles[k] = m.title;
-    if (m.codexThreadId) customTitles[m.codexThreadId] = m.title;
-  }
+  const customTitles = customTitleMap();
   const hist = history.listSessions()
     .filter(h => !threadIds.has(h.id))
     .map(h => ({ ...h, title: customTitles[h.id] || h.title, active: activeIds.has(h.id) }));
