@@ -100,22 +100,56 @@ function openDiagramViewer(svg) {
       e.preventDefault();
       mmdZoom(Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
-    // drag to pan when zoomed past the viewport (mouse + touch)
-    let drag = null;
+    // one pointer drags to pan; two pointers pinch-zoom about their midpoint
+    // (touch-action is none, so all gestures come through pointer events)
+    const pts = new Map();
+    let pinchDist = 0, pinchMid = null;
+    const midOf = () => {
+      const [a, b] = [...pts.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     sc.addEventListener('pointerdown', e => {
-      drag = { x: e.clientX, y: e.clientY };
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { sc.setPointerCapture(e.pointerId); } catch {}
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+        pinchMid = midOf();
+      }
       sc.classList.add('dragging');
     });
     sc.addEventListener('pointermove', e => {
-      if (!drag) return;
-      sc.scrollLeft -= e.clientX - drag.x;
-      sc.scrollTop -= e.clientY - drag.y;
-      drag = { x: e.clientX, y: e.clientY };
+      const prev = pts.get(e.pointerId);
+      if (!prev) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2 && pinchDist > 0) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        const mid = midOf();
+        // follow the midpoint, then zoom anchored on it
+        sc.scrollLeft -= mid.x - pinchMid.x;
+        sc.scrollTop -= mid.y - pinchMid.y;
+        const rect = sc.getBoundingClientRect();
+        const mx = mid.x - rect.left, my = mid.y - rect.top;
+        const cx = sc.scrollLeft + mx, cy = sc.scrollTop + my;
+        const old = mmdScale;
+        mmdZoom(d / pinchDist);
+        const f = mmdScale / old;
+        sc.scrollLeft = cx * f - mx;
+        sc.scrollTop = cy * f - my;
+        pinchDist = d; pinchMid = mid;
+      } else if (pts.size === 1) {
+        sc.scrollLeft -= e.clientX - prev.x;
+        sc.scrollTop -= e.clientY - prev.y;
+      }
     });
-    const dragEnd = () => { drag = null; sc.classList.remove('dragging'); };
-    sc.addEventListener('pointerup', dragEnd);
-    sc.addEventListener('pointercancel', dragEnd);
+    const ptrEnd = e => {
+      pts.delete(e.pointerId);
+      pinchDist = 0; pinchMid = null;
+      if (!pts.size) sc.classList.remove('dragging');
+    };
+    sc.addEventListener('pointerup', ptrEnd);
+    sc.addEventListener('pointercancel', ptrEnd);
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && mmdViewer.classList.contains('show')) mmdViewer.classList.remove('show');
     });
