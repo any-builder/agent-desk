@@ -250,6 +250,7 @@ async function refreshSessions() {
     const r = await fetch('/api/sessions');
     sessionsData = await r.json();
     renderHome();
+    if (!bootSessionHandled) { bootSessionHandled = true; openBootSession(); }
     if (current && !current.readOnly) {
       const info = sessionsData.active.find(a => a.id === current.id);
       if (info) { current.info = info; updateChatHeader(); }
@@ -357,15 +358,35 @@ function enterChatView() {
   document.body.classList.add('chatting');
   updateChatHeader();
 }
+// ---------------- share links ----------------
+// /?s=<id> opens that session; non-live sessions open read-only. codex
+// sessions are keyed by thread id in history, so share that when known.
+function shareIdFor(info) {
+  return info && info.engine === 'codex' && info.codexThreadId ? info.codexThreadId : (info && info.id);
+}
+function setShareParam(id) {
+  history.replaceState(null, '', id ? '?s=' + encodeURIComponent(id) : location.pathname);
+}
+let bootSessionHandled = false;
+function openBootSession() {
+  const want = new URLSearchParams(location.search).get('s');
+  if (!want) return;
+  const a = sessionsData.active.find(x => x.id === want || x.codexThreadId === want);
+  if (a && a.status !== 'exited' && a.status !== 'error') openActive(a.id);
+  else if (a || sessionsData.history.some(h => h.id === want)) openReadOnly(a && a.codexThreadId || want);
+  else toast('链接中的会话不存在');
+}
 function goHome() {
   if (current && !current.readOnly) sendWS({ t: 'detach', id: current.id });
   current = null; S = null;
   document.body.classList.remove('chatting');
+  setShareParam(null);
   updateTabTitle();
   refreshSessions();
 }
 function openActive(id) {
   current = { id, info: sessionsData.active.find(a => a.id === id), readOnly: false };
+  setShareParam(shareIdFor(current.info) || id);
   enterChatView();
   resetChat();
   showLoading('正在加载会话…', '读取历史并连接实时流');
@@ -380,6 +401,7 @@ function resumeSession(id, settings, force) {
 }
 function openReadOnly(id) {
   current = { id, info: null, readOnly: true };
+  setShareParam(id);
   enterChatView();
   switchToReadOnly(id);
 }
@@ -1416,6 +1438,11 @@ $('#logo-home').onclick = goHome;
 $('#btn-back').onclick = goHome;
 $('#chat-title').onclick = editChatTitle;
 $('#btn-stop').onclick = () => { if (current) sendWS({ t: 'interrupt', id: current.id }); };
+$('#btn-share').onclick = () => {
+  if (!current) return;
+  const id = shareIdFor(current.info || current.meta) || current.id;
+  copyText(location.origin + '/?s=' + encodeURIComponent(id), $('#btn-share'));
+};
 $('#btn-exit').onclick = () => {
   if (!current) return;
   const st = current.info && current.info.status;

@@ -435,6 +435,20 @@ button.chip-mode:disabled, button.chip-model:disabled { cursor: default; opacity
    this is just the body, matching .codeblock pre. Wide graphs scroll. */
 .mermaid-diagram { margin: 0; padding: 12px 14px; overflow-x: auto; background: var(--paper); }
 .mermaid-diagram svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+/* fullscreen diagram viewer with zoom controls */
+#mmd-viewer { position: fixed; inset: 0; z-index: 210; display: none; flex-direction: column; background: rgba(20, 17, 17, .88); user-select: none; }
+#mmd-viewer.show { display: flex; }
+.mmd-bar { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; }
+.mmd-bar button {
+  border: 1.5px solid var(--ink); background: var(--paper); border-radius: 6px;
+  min-width: 34px; height: 30px; padding: 0 10px; font-size: 15px; font-weight: 700;
+}
+.mmd-bar button:hover { background: var(--yellow); }
+.mmd-scroll { flex: 1; overflow: auto; padding: 10px 20px 30px; display: flex; cursor: grab; touch-action: none; }
+.mmd-scroll.dragging { cursor: grabbing; }
+/* auto margins center when small, collapse to 0 when overflowing (no clip) */
+.mmd-stage { margin: auto; padding: 16px; box-sizing: content-box; background: var(--paper); border-radius: 8px; flex: none; }
+.mmd-stage svg { display: block; width: 100%; height: 100%; }
 .msg-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .msg-images img { max-width: 220px; max-height: 220px; border-radius: 8px; display: block; cursor: zoom-in; border: 1.5px solid rgba(20, 17, 17, .2); }
 /* click-to-zoom overlay for conversation images */

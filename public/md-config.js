@@ -65,9 +65,82 @@ function renderMermaidIn(root) {
         pre.replaceWith(box);
         const btn = wrap && wrap.querySelector('.codeblock-copy');
         if (btn && typeof copyText === 'function') btn.onclick = () => copyText(src, btn);
+        box.style.cursor = 'zoom-in';
+        box.title = '点击放大查看';
+        box.onclick = () => openDiagramViewer(box.querySelector('svg'));
       }).catch(() => {});
     });
   }).catch(() => { codes.forEach(c => { c._mmdRendered = false; }); });
+}
+// Fullscreen diagram viewer: small graphs are unreadable inline, so click
+// opens an overlay with zoom controls; overflow scrolling pans when zoomed.
+let mmdViewer = null, mmdScale = 1, mmdW = 0, mmdH = 0;
+function openDiagramViewer(svg) {
+  if (!svg) return;
+  if (!mmdViewer) {
+    mmdViewer = document.createElement('div');
+    mmdViewer.id = 'mmd-viewer';
+    mmdViewer.innerHTML =
+      '<div class="mmd-bar">' +
+      '<button data-z="in" title="放大">＋</button>' +
+      '<button data-z="out" title="缩小">－</button>' +
+      '<button data-z="one" title="原始大小">1:1</button>' +
+      '<button data-z="close" title="关闭 (Esc)">×</button>' +
+      '</div><div class="mmd-scroll"><div class="mmd-stage"></div></div>';
+    document.body.appendChild(mmdViewer);
+    mmdViewer.querySelector('.mmd-bar').onclick = e => {
+      const z = e.target.dataset && e.target.dataset.z;
+      if (z === 'in') mmdZoom(1.25);
+      else if (z === 'out') mmdZoom(0.8);
+      else if (z === 'one') { mmdScale = 1; mmdApply(); }
+      else if (z === 'close') mmdViewer.classList.remove('show');
+    };
+    const sc = mmdViewer.querySelector('.mmd-scroll');
+    sc.addEventListener('wheel', e => {
+      e.preventDefault();
+      mmdZoom(Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+    // drag to pan when zoomed past the viewport (mouse + touch)
+    let drag = null;
+    sc.addEventListener('pointerdown', e => {
+      drag = { x: e.clientX, y: e.clientY };
+      try { sc.setPointerCapture(e.pointerId); } catch {}
+      sc.classList.add('dragging');
+    });
+    sc.addEventListener('pointermove', e => {
+      if (!drag) return;
+      sc.scrollLeft -= e.clientX - drag.x;
+      sc.scrollTop -= e.clientY - drag.y;
+      drag = { x: e.clientX, y: e.clientY };
+    });
+    const dragEnd = () => { drag = null; sc.classList.remove('dragging'); };
+    sc.addEventListener('pointerup', dragEnd);
+    sc.addEventListener('pointercancel', dragEnd);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && mmdViewer.classList.contains('show')) mmdViewer.classList.remove('show');
+    });
+  }
+  const stage = mmdViewer.querySelector('.mmd-stage');
+  stage.innerHTML = '';
+  const clone = svg.cloneNode(true);
+  clone.removeAttribute('style');
+  stage.appendChild(clone);
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  const r0 = svg.getBoundingClientRect();
+  mmdW = (vb && vb.width) || r0.width || 600;
+  mmdH = (vb && vb.height) || r0.height || 400;
+  mmdScale = 1; // open at natural size; zoom/pan from there
+  mmdApply();
+  mmdViewer.classList.add('show');
+}
+function mmdZoom(f) {
+  mmdScale = Math.min(12, Math.max(0.2, mmdScale * f));
+  mmdApply();
+}
+function mmdApply() {
+  const stage = mmdViewer.querySelector('.mmd-stage');
+  stage.style.width = mmdW * mmdScale + 'px';
+  stage.style.height = mmdH * mmdScale + 'px';
 }
 // LaTeX math via KaTeX: $$…$$ and \[…\] display blocks, $…$ and \(…\) inline.
 // Inline $ delimiters must not hug whitespace so currency like "$5 和 $10"
