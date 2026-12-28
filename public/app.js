@@ -468,7 +468,9 @@ async function switchToReadOnly(id) {
     const data = await r.json();
     current.meta = data;
     hideLoading();
-    for (const ev of data.events) renderEvent(ev);
+    // tail-first like live attach: older events page in on scroll-up instead
+    // of rendering thousands of rows (and parsing their markdown) up front
+    renderInitialEvents(data.events);
     const banner = appendBanner('readonly', '历史会话 · 只读视图');
     const btn = el('button', 'btn btn-sm btn-lime', '▶ Resume 继续此会话');
     btn.onclick = () => resumeSession(id);
@@ -1112,7 +1114,7 @@ function buildToolCard(b) {
   head.onclick = () => {
     card.classList.toggle('open');
     const r = card._result;
-    if (card.classList.contains('open') && r && r.fullLen && !r.fetched && current && !current.readOnly) {
+    if (card.classList.contains('open') && r && r.fullLen && !r.fetched && current) {
       r.fetched = true;
       sendWS({ t: 'toolout', id: current.id, uuid: card._resultUuid, toolId: card._toolId });
     }

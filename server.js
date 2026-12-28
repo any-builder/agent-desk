@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { WebSocketServer } = require('ws');
-const { Manager, listSettings } = require('./manager');
+const { Manager, listSettings, slimEvent } = require('./manager');
 const history = require('./history');
 
 const PORT = process.env.PORT || 7801;
@@ -77,7 +77,9 @@ app.get('/api/sessions/:id/messages', (req, res) => {
     return res.json({ id: live.id, engine: live.engine || 'claude', title: live.title || '', cwd: live.cwd, model: live.model || '', permMode: live.permissionMode, events: [] });
   }
   const data = history.getMessages(req.params.id);
-  if (data) return res.json(data);
+  // same slimming as live attach: tool outputs ship as capped previews,
+  // full text fetched on expand — a 23MB transcript must not ship whole
+  if (data) return res.json({ ...data, events: data.events.map(slimEvent) });
   const meta = manager.meta[req.params.id];
   if (meta && meta.codexThreadId) {
     const byThread = history.getMessages(meta.codexThreadId);
@@ -135,7 +137,7 @@ wss.on('connection', ws => {
           break;
         }
         case 'toolout': {
-          const content = manager.toolOutput(msg.id, msg.uuid, msg.toolId);
+          const content = manager.toolOutput(msg.id, msg.uuid, msg.toolId) ?? history.toolOutput(msg.id, msg.uuid, msg.toolId);
           ws.send(JSON.stringify({ t: 'toolout', id: msg.id, uuid: msg.uuid, toolId: msg.toolId, content }));
           break;
         }

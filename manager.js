@@ -646,4 +646,4 @@ class Manager {
   }
 }
 
-module.exports = { Manager, listSettings, matchSettings };
+module.exports = { Manager, listSettings, matchSettings, slimEvent, toolResultText };

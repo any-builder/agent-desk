@@ -385,4 +385,18 @@ function getMessages(id) {
   return data;
 }
 
-module.exports = { listSessions, getMessages, findSessionFile, searchSessions, PROJECTS_DIR };
+// Full tool output for read-only card expansion; live sessions use the
+// manager's in-memory buffer instead. Same normalization as manager's.
+function toolOutput(id, uuid, toolId) {
+  const data = getMessages(id);
+  if (!data) return null;
+  const ev = data.events.find(e => e.uuid === uuid);
+  if (!ev || !Array.isArray(ev.content)) return null;
+  const b = ev.content.find(x => x.type === 'tool_result' && x.tool_use_id === toolId);
+  if (!b || b.content == null) return null;
+  if (typeof b.content === 'string') return b.content;
+  if (Array.isArray(b.content)) return b.content.map(x => x.type === 'text' ? (x.text || '') : '[' + x.type + ']').join('\n');
+  return '';
+}
+
+module.exports = { listSessions, getMessages, findSessionFile, searchSessions, toolOutput, PROJECTS_DIR };
