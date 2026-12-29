@@ -1547,7 +1547,7 @@ function renderAttachStrip() {
     const img = el('img');
     img.src = im.dataUrl; img.alt = im.name;
     img.title = '点击查看大图';
-    img.onclick = () => { lightboxImg.src = im.dataUrl; lightbox.classList.add('show'); };
+    img.onclick = () => openLightbox(im.dataUrl);
     const x = el('button', 'attach-x', '×');
     x.type = 'button'; x.title = '移除';
     x.onclick = () => { pendingImages.splice(i, 1); renderAttachStrip(); };
@@ -1555,14 +1555,6 @@ function renderAttachStrip() {
     strip.appendChild(wrap);
   });
 }
-// click-to-zoom: a new tab would land on a blank/portal page on mobile
-const lightbox = el('div');
-lightbox.id = 'lightbox';
-const lightboxImg = el('img');
-lightbox.appendChild(lightboxImg);
-lightbox.onclick = () => lightbox.classList.remove('show');
-document.addEventListener('keydown', e => { if (e.key === 'Escape') lightbox.classList.remove('show'); });
-document.body.appendChild(lightbox);
 function appendImages(node, imgs) {
   const box = el('div', 'msg-images');
   for (const im of imgs) {
@@ -1586,7 +1578,7 @@ function appendImages(node, imgs) {
       }, { once: true });
     }
     img.src = im.url; img.alt = im.name || 'image'; img.loading = 'lazy';
-    img.onclick = () => { lightboxImg.src = im.url; lightbox.classList.add('show'); };
+    img.onclick = () => openLightbox(im.url);
     box.appendChild(img);
   }
   node.appendChild(box);

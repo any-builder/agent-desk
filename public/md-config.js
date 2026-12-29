@@ -84,6 +84,29 @@ function renderMermaidIn(root) {
     });
   }).catch(() => { codes.forEach(c => { c._mmdRendered = false; }); });
 }
+// Shared lightbox for images (chat attachments, markdown images, doc images).
+// A new tab would land on a blank/portal page on mobile, so zoom in place.
+let lbEl = null, lbImg = null;
+function openLightbox(url) {
+  if (!lbEl) {
+    lbEl = document.createElement('div');
+    lbEl.id = 'lightbox';
+    lbImg = document.createElement('img');
+    lbEl.appendChild(lbImg);
+    lbEl.onclick = () => lbEl.classList.remove('show');
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lbEl.classList.remove('show'); });
+    document.body.appendChild(lbEl);
+  }
+  lbImg.src = url;
+  lbEl.classList.add('show');
+}
+// markdown-embedded images in chat bodies and the doc viewer; attachment
+// thumbnails (.msg-images) carry their own handler
+document.addEventListener('click', e => {
+  const img = e.target.closest && e.target.closest('img');
+  if (!img || img.closest('.msg-images')) return;
+  if (img.closest('.msg-content') || img.closest('#content')) openLightbox(img.src);
+});
 // Fullscreen diagram viewer: small graphs are unreadable inline, so click
 // opens an overlay with zoom controls; overflow scrolling pans when zoomed.
 let mmdViewer = null, mmdScale = 1, mmdW = 0, mmdH = 0;

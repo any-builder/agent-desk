@@ -263,6 +263,7 @@ button.chip-mode:disabled, button.chip-model:disabled { cursor: default; opacity
 .msg-edit:hover { opacity: 1; background: var(--cream-dark); color: var(--ink); }
 .msg-fork svg { display: block; }
 .msg-content { font-size: 15px; overflow-wrap: break-word; }
+.msg-content img { cursor: zoom-in; }
 .msg-user .msg-content {
   background: var(--cream-dark); border: var(--border); border-radius: var(--radius);
   padding: 9px 13px; white-space: pre-wrap; box-shadow: 2px 2px 0 var(--ink);
