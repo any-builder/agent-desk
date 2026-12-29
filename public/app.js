@@ -205,8 +205,10 @@ function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => {
     wsRetry = 0;
+    wsEverOpen = true;
     $('#conn-dot').classList.remove('off');
     $('#conn-label').textContent = '已连接';
+    while (wsOutbox.length) ws.send(JSON.stringify(wsOutbox.shift()));
     if (current && !current.readOnly) sendWS({ t: 'attach', id: current.id });
     if (S && S.liveOlder) S.liveOlder.busy = false;
     refreshSessions();
@@ -222,8 +224,13 @@ function connect() {
   };
   ws.onerror = () => { try { ws.close(); } catch {} };
 }
+let wsEverOpen = false;
+const wsOutbox = [];
 function sendWS(obj) {
   if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+  // boot race: share links open a session before the socket is up — queue
+  // instead of crying "disconnected"; the toast is for real drops only
+  if (!wsEverOpen) { wsOutbox.push(obj); return true; }
   toast('连接已断开，正在重连…');
   return false;
 }
@@ -486,12 +493,72 @@ function setShareParam(id) {
 }
 let bootSessionHandled = false;
 function openBootSession() {
-  const want = new URLSearchParams(location.search).get('s');
+  const params = new URLSearchParams(location.search);
+  const want = params.get('s');
   if (!want) return;
+  const locate = params.get('m') ? { m: params.get('m'), q: params.get('q') || '' } : null;
   const a = sessionsData.active.find(x => x.id === want || x.codexThreadId === want);
   if (a && a.status !== 'exited' && a.status !== 'error') openActive(a.id);
   else if (a || sessionsData.history.some(h => h.id === want)) openReadOnly(a && a.codexThreadId || want);
-  else toast('链接中的会话不存在');
+  else { toast('链接中的会话不存在'); return; }
+  // share links are for reading: keep the task panel out of the way
+  S.readShare = true;
+  renderTaskPanel();
+  if (locate) locateShared(locate);
+}
+// Open-link deep locate: page older chunks in until the message exists,
+// render it if lazy, scroll to it, flash, and highlight the shared snippet.
+async function locateShared({ m, q }) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20000) {
+    await new Promise(r => setTimeout(r, 150));
+    if (!S || !current) return;
+    const row = S.rowByUuid.get(m);
+    if (!row) {
+      if (S.pendingOlder.length || (S.liveOlder && S.liveOlder.count > 0 && !S.liveOlder.busy && !current.readOnly)) prependOlder();
+      continue;
+    }
+    if (row.matches('[data-lazy]')) renderLazyMd(row);
+    row.querySelectorAll('[data-lazy]').forEach(renderLazyMd);
+    const box = $('#messages');
+    const scrollToRow = () => {
+      const t = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      box.scrollTo({ top: Math.max(0, t - 12) });
+    };
+    S.nearBottom = false; // later renders must not auto-scroll to bottom
+    scrollToRow();
+    // live attach replay may force bottom after us; re-assert once settled
+    setTimeout(scrollToRow, 400);
+    row.classList.remove('nav-flash');
+    void row.offsetWidth;
+    row.classList.add('nav-flash');
+    setTimeout(() => row.classList.remove('nav-flash'), 1400);
+    if (q) highlightIn(row, q);
+    return;
+  }
+  toast('未能定位到分享的消息');
+}
+function highlightIn(row, q) {
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let full = '';
+  while (walker.nextNode()) { nodes.push([walker.currentNode, full.length]); full += walker.currentNode.textContent; }
+  const i = full.indexOf(q);
+  if (i < 0) return;
+  const j = i + q.length;
+  let sn = null, so = 0, en = null, eo = 0;
+  for (const [n, off] of nodes) {
+    const len = n.textContent.length;
+    if (sn == null && i >= off && i < off + len) { sn = n; so = i - off; }
+    if (j > off && j <= off + len) { en = n; eo = j - off; break; }
+  }
+  if (!sn || !en) return;
+  const range = document.createRange();
+  range.setStart(sn, so);
+  range.setEnd(en, eo);
+  const mark = el('mark', 'share-hl');
+  try { range.surroundContents(mark); }
+  catch { try { mark.appendChild(range.extractContents()); range.insertNode(mark); } catch {} }
 }
 function goHome() {
   if (current && !current.readOnly) sendWS({ t: 'detach', id: current.id });
@@ -573,7 +640,7 @@ function resetChat() {
     uuids: new Set(), seenSeq: new Set(), msgs: new Map(), tools: new Map(), perms: new Map(),
     blockNodes: new Map(), dirty: new Set(), raf: 0,
     nearBottom: true, typing: null, titleSet: false, pendingUsers: [],
-    tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, rowByUuid: new Map(),
+    tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, readShare: false, rowByUuid: new Map(),
     pendingOlder: [], resultRows: [], justReset: true, liveOlder: null, eagerAll: false,
   };
   renderTaskPanel();
@@ -967,10 +1034,25 @@ function insertAnchored(row, afterUuid) {
 }
 
 // ----- assistant message: merge streamed + final blocks -----
+function uuidOfRow(row) {
+  for (const [u, r] of S.rowByUuid) if (r === row) return u;
+  return null;
+}
+function shareLinkFor(uuid, q) {
+  const id = shareIdFor(current && (current.info || current.meta)) || (current && current.id);
+  let url = location.origin + '/?s=' + encodeURIComponent(id);
+  if (uuid) url += '&m=' + encodeURIComponent(uuid);
+  if (q) url += '&q=' + encodeURIComponent(q.slice(0, 200));
+  return url;
+}
 function getAssistantMsg(messageId, ts, uuid) {
   let m = S.msgs.get(messageId);
   if (!m) {
     const { row, content } = msgRow('assistant', ts, uuid);
+    const sh = el('button', 'msg-edit', '⤴');
+    sh.type = 'button'; sh.title = '分享此条回复（链接直达定位）';
+    sh.onclick = () => copyText(shareLinkFor(uuidOfRow(row)), sh);
+    row.querySelector('.msg-head').appendChild(sh);
     m = { row, content, blocks: [], nodes: [], nextIdx: 0, ts };
     S.msgs.set(messageId, m);
   }
@@ -1132,10 +1214,10 @@ function trackTaskUse(b) {
   if (b.name === 'TodoWrite' && Array.isArray(inp.todos)) {
     S.tasks.clear();
     inp.todos.forEach((t, i) => S.tasks.set('t' + i, { id: i + 1, subject: t.content || t.subject || '', status: t.status || 'pending', activeForm: t.activeForm }));
-    S.tasksDismissed = false; S.tasksOpen = true; // new list always surfaces
+    if (!S.readShare) { S.tasksDismissed = false; S.tasksOpen = true; } // new list always surfaces
   } else if (b.name === 'TaskCreate') {
     S.tasks.set('new' + (++S.taskSeq), { id: null, subject: inp.subject || '', status: 'pending', activeForm: inp.activeForm, awaitingId: true });
-    S.tasksDismissed = false; S.tasksOpen = true;
+    if (!S.readShare) { S.tasksDismissed = false; S.tasksOpen = true; }
   } else if (b.name === 'TaskUpdate' && inp.taskId != null) {
     const t = S.tasks.get(String(inp.taskId));
     if (t) {
@@ -1156,7 +1238,7 @@ function assignTaskIdFromResult(text) {
 }
 function renderTaskPanel() {
   const panel = $('#task-panel');
-  if (!S || S.tasks.size === 0 || S.tasksDismissed) { panel.style.display = 'none'; return; }
+  if (!S || S.tasks.size === 0 || S.tasksDismissed || S.readShare) { panel.style.display = 'none'; return; }
   panel.style.display = '';
   const items = [...S.tasks.values()].sort((a, b) => (a.id || 999) - (b.id || 999));
   const done = items.filter(t => t.status === 'completed').length;
