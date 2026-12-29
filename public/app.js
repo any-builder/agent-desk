@@ -66,7 +66,17 @@ function engineChip(engine) {
   return engine === 'codex' ? el('span', 'chip chip-orange', 'codex') : null;
 }
 function copyText(text, btn) {
-  const done = () => { const old = btn.textContent; btn.textContent = '已复制 ✓'; setTimeout(() => btn.textContent = old, 1200); };
+  const done = () => {
+    const old = btn.textContent;
+    // fixed-box icon buttons (.msg-edit) would wrap the feedback vertically
+    const fixed = btn.classList.contains('msg-edit');
+    if (fixed) { btn.style.width = 'auto'; btn.style.padding = '0 6px'; btn.style.whiteSpace = 'nowrap'; }
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => {
+      btn.textContent = old;
+      if (fixed) { btn.style.width = ''; btn.style.padding = ''; btn.style.whiteSpace = ''; }
+    }, 1200);
+  };
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(done).catch(() => fallback());
   } else fallback();
