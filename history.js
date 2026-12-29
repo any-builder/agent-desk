@@ -413,4 +413,4 @@ function toolOutput(id, uuid, toolId) {
   return '';
 }
 
-module.exports = { listSessions, getMessages, findSessionFile, searchSessions, toolOutput, PROJECTS_DIR };
+module.exports = { listSessions, getMessages, findSessionFile, searchSessions, toolOutput, codexRolloutIndex, PROJECTS_DIR };

@@ -79,11 +79,11 @@ app.get('/api/sessions/:id/messages', (req, res) => {
   const data = history.getMessages(req.params.id);
   // same slimming as live attach: tool outputs ship as capped previews,
   // full text fetched on expand — a 23MB transcript must not ship whole
-  if (data) return res.json({ ...data, events: data.events.map(slimEvent) });
+  if (data) return res.json({ ...data, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null, events: data.events.map(slimEvent) });
   const meta = manager.meta[req.params.id];
   if (meta && meta.codexThreadId) {
     const byThread = history.getMessages(meta.codexThreadId);
-    if (byThread) return res.json({ ...byThread, id: req.params.id });
+    if (byThread) return res.json({ ...byThread, id: req.params.id, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null });
   }
   // Freshly created sessions have no transcript file yet (the CLI writes it
   // after the first turn): serve empty history, the live attach replay covers it.
@@ -147,6 +147,12 @@ wss.on('connection', ws => {
         case 'send':
           manager.send(msg.id, String(msg.text || ''), msg.images);
           break;
+        case 'fork': {
+          const s = manager.fork(msg.id, msg.uuid);
+          s.subscribers.add(ws);
+          ws.send(JSON.stringify({ t: 'created', session: manager.info(s) }));
+          break;
+        }
         case 'interrupt':
           manager.interrupt(msg.id);
           break;

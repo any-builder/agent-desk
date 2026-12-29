@@ -603,6 +603,7 @@ async function switchToReadOnly(id) {
     // tail-first like live attach: older events page in on scroll-up instead
     // of rendering thousands of rows (and parsing their markdown) up front
     renderInitialEvents(data.events);
+    finalizeFork(true);
     const banner = appendBanner('readonly', '历史会话 · 只读视图');
     const btn = el('button', 'btn btn-sm btn-lime', '▶ Resume 继续此会话');
     btn.onclick = () => resumeSession(id);
@@ -641,7 +642,7 @@ function resetChat() {
     blockNodes: new Map(), dirty: new Set(), raf: 0,
     nearBottom: true, typing: null, titleSet: false, pendingUsers: [],
     tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, readShare: false, rowByUuid: new Map(),
-    pendingOlder: [], resultRows: [], justReset: true, liveOlder: null, eagerAll: false,
+    pendingOlder: [], resultRows: [], justReset: true, liveOlder: null, eagerAll: false, lastAssistantRow: null,
   };
   renderTaskPanel();
   $('#jump-bottom').classList.remove('show');
@@ -718,6 +719,15 @@ function updateChatHeader() {
   badges.appendChild(st);
   const ec = engineChip(info.engine);
   if (ec) badges.appendChild(ec);
+  const ff = info.forkedFrom || (current.meta || {}).forkedFrom;
+  if (ff) {
+    const fb = el('button', 'chip chip-lavender');
+    fb.innerHTML = FORK_ICON;
+    fb.style.display = 'inline-flex'; fb.style.alignItems = 'center';
+    fb.type = 'button'; fb.title = 'fork 自 ' + ff.id.slice(0, 8) + '，点击回源';
+    fb.onclick = () => { location.href = location.origin + '/?s=' + encodeURIComponent(ff.id) + '&m=' + encodeURIComponent(ff.uuid); };
+    badges.appendChild(fb);
+  }
   // settings-derived model beats stale meta: after a model switch the new
   // process hasn't init'd yet, and meta.model still holds the previous model
   const model = info.model || engineModel(info) || meta.model;
@@ -856,6 +866,7 @@ function renderInitialEvents(events) {
   const older = fresh.slice(0, cut);
   S.pendingOlder = (S.pendingOlder || []).concat(older);
   for (const ev of fresh.slice(cut)) renderEvent(ev);
+  finalizeFork(false);
 }
 function prependOlder() {
   if (!S) return;
@@ -913,6 +924,7 @@ function replayAttached(events, olderCount, firstSeq) {
   hideLoading();
   afterRender(S.justReset); // force bottom on first open; reconnects respect position
   S.justReset = false;
+  finalizeFork(false);
 }
 
 function renderEvent(ev) {
@@ -991,6 +1003,7 @@ function renderUser(ev) {
   if (typeof content !== 'string') content = '';
   if (!content.trim() && !imgs.length) return;
   if (/^<(command-|local-command)/.test(content.trim()) || /^Caveat:/.test(content.trim())) return;
+  finalizeFork(true); // a new human turn closes the previous one
   // echo of a message we already rendered optimistically at send time:
   // adopt it (record uuid for replay dedupe) instead of drawing a second row
   const pi = S.pendingUsers.findIndex(p => p.text === content && (p.imgCount || 0) === imgs.length);
@@ -1038,6 +1051,33 @@ function uuidOfRow(row) {
   for (const [u, r] of S.rowByUuid) if (r === row) return u;
   return null;
 }
+// Fork belongs to the LAST Claude reply of a turn only: intermediate
+// tool-loop narration would fork mid-loop. Track the latest assistant row
+// and stamp it when the turn closes (next human message / turn result).
+// branch icon in the same stroke weight/size as the ⤴ share glyph
+const FORK_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3" r="1.7"/><circle cx="12" cy="3" r="1.7"/><circle cx="8" cy="13" r="1.7"/><path d="M4 4.7v1.8c0 2 2 3 4 3s4-1 4-3V4.7M8 9.5v1.8"/></svg>';
+function addForkButton(row) {
+  const head = row.querySelector('.msg-head');
+  if (!head || head.querySelector('.msg-fork')) return;
+  const fk = el('button', 'msg-edit msg-fork');
+  fk.innerHTML = FORK_ICON;
+  fk.type = 'button'; fk.title = '从此条回复 fork 新会话';
+  fk.onclick = () => {
+    if (!current) return;
+    if (confirm('从此条回复 fork 一个新会话？\n继承源会话的 settings / 工作目录 / 权限模式，源会话不受影响。')) {
+      sendWS({ t: 'fork', id: current.id, uuid: uuidOfRow(row) });
+    }
+  };
+  head.appendChild(fk);
+}
+function finalizeFork(force) {
+  const lr = S && S.lastAssistantRow;
+  if (!lr) return;
+  // a live turn still running may add more replies; wait for its result
+  if (!force && current && current.info && current.info.status === 'running') return;
+  addForkButton(lr);
+  S.lastAssistantRow = null;
+}
 function shareLinkFor(uuid, q) {
   const id = shareIdFor(current && (current.info || current.meta)) || (current && current.id);
   let url = location.origin + '/?s=' + encodeURIComponent(id);
@@ -1079,6 +1119,7 @@ function renderAssistant(ev) {
     }
   }
   syncAssistantNodes(m);
+  if ((ev.content || []).length) S.lastAssistantRow = m.row;
 }
 function renderStream(event) {
   if (!event) return;
@@ -1342,6 +1383,7 @@ function renderResult(ev) {
   if (ev.uuid && S.uuids.has(ev.uuid)) return;
   if (ev.uuid) S.uuids.add(ev.uuid);
   removeTyping();
+  finalizeFork(true); // turn closed: stamp its last Claude reply
   const row = el('div', 'result-row' + (ev.isError ? ' is-error' : ''));
   const parts = [];
   parts.push(ev.isError ? '✗ 出错' : '✓ 完成');
@@ -1549,6 +1591,7 @@ function doSend() {
   const payload = { t: 'send', id: current.id, text };
   if (imgs.length) payload.images = imgs.map(({ name, mediaType, b64 }) => ({ name, mediaType, data: b64 }));
   if (!sendWS(payload)) return;
+  finalizeFork(true);
   input.value = '';
   autoGrow();
   // optimistic user row: visible immediately, echo adopts it later

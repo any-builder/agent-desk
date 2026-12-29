@@ -8,6 +8,7 @@ const fs = require('fs');
 const history = require('./history');
 const codex = require('./codex');
 const uploads = require('./uploads');
+const fork = require('./fork');
 
 const SETTINGS_DIR = path.join(os.homedir(), '.claude');
 const DATA_DIR = process.env.MYCLAUDE_DATA_DIR || path.join(__dirname, 'data');
@@ -141,6 +142,7 @@ class Manager {
       engine: s.engine || 'claude',
       codexThreadId: s.codexThreadId || null,
       resumed: s.resumed, pendingPermissions: [...s.pending.values()].map(p => ({ requestId: p.requestId, toolName: p.toolName })),
+      forkedFrom: (this.meta[s.id] || {}).forkedFrom || null,
     };
   }
 
@@ -186,7 +188,7 @@ class Manager {
       }
     }
     this.sessions.set(id, s);
-    this.meta[id] = { settings: profile.file, mode: s.permissionMode, cwd, pid: null, title: s.title, engine: 'codex', codexThreadId: s.codexThreadId, updatedAt: Date.now(), ...(this.meta[id] && this.meta[id].customTitle ? { customTitle: true } : {}) };
+    this.meta[id] = { ...(this.meta[id] || {}), settings: profile.file, mode: s.permissionMode, cwd, pid: null, title: s.title, engine: 'codex', codexThreadId: s.codexThreadId, updatedAt: Date.now() };
     this._saveMeta();
     this.notifySessions();
     return s;
@@ -297,7 +299,7 @@ class Manager {
     this.sessions.set(id, s);
     // SDK-style handshake up front: the control channel must be ready before any turn
     this._write(s, { type: 'control_request', request_id: 'init_' + s.id, request: { subtype: 'initialize' } });
-    this.meta[id] = { settings, mode, cwd, pid: proc.pid, title: s.title, updatedAt: Date.now(), ...(this.meta[id] && this.meta[id].customTitle ? { customTitle: true } : {}) };
+    this.meta[id] = { ...(this.meta[id] || {}), settings, mode, cwd, pid: proc.pid, title: s.title, engine: 'claude', updatedAt: Date.now() };
     this._saveMeta();
 
     let buf = '';
@@ -532,6 +534,47 @@ class Manager {
     if (saved.length) s.imgQueue = (s.imgQueue || []).concat(saved.map(i => i.url));
     this._write(s, { type: 'user', message: { role: 'user', content } });
     this.notifySessions();
+  }
+
+  // Branch a new session at a reply: truncated transcript copy under a new
+  // id, inheriting settings/cwd/mode; source stays untouched.
+  fork(id, uuid) {
+    const live = this.sessions.get(id);
+    const meta = this.meta[id] || {};
+    const hist = live ? null : history.listSessions(200).find(x => x.id === id);
+    const engine = live ? live.engine : (meta.engine || (history.findSessionFile(id) ? 'claude' : 'codex'));
+    const cwd = live ? live.cwd : (meta.cwd || (hist && hist.cwd));
+    // history-only sources have no meta: inherit the default profile, or the
+    // codex profile matching the source model (resume needs the same model)
+    let settings = live ? live.settingsFile : meta.settings;
+    if (!settings) {
+      if (engine === 'codex') {
+        const p = codex.listProfiles().find(x => x.model === (hist && hist.model)) || codex.listProfiles()[0];
+        settings = p && p.file;
+      } else {
+        const all = listSettings();
+        settings = (all.find(x => x.isDefault) || all[0] || {}).file;
+      }
+    }
+    const mode = live ? live.permissionMode : (meta.mode || (hist && hist.permMode) || 'acceptEdits');
+    const baseTitle = (live ? live.title : (meta.title || (hist && hist.title))) || '';
+    const title = baseTitle.startsWith('(forked)') ? baseTitle : '(forked) ' + baseTitle;
+    if (!cwd || !settings) throw new Error('源会话缺少 cwd/settings，无法 fork');
+    const newId = crypto.randomUUID();
+    if (engine === 'codex') {
+      const srcFile = (history.codexRolloutIndex().get(id) || {}).path;
+      if (!srcFile) throw new Error('找不到源 codex rollout');
+      fork.truncateCodex(srcFile, newId, uuid);
+      this.meta[newId] = { ...meta, pid: null, engine: 'codex', cwd, settings, mode, title, customTitle: true, codexThreadId: newId, forkedFrom: { id, uuid } };
+      this._saveMeta();
+      return this._createCodex({ id: newId, settings, cwd, mode, resumed: true, title, threadId: newId });
+    }
+    const srcFile = history.findSessionFile(id);
+    if (!srcFile) throw new Error('找不到源会话转录');
+    fork.truncateClaude(srcFile, newId, uuid);
+    this.meta[newId] = { ...meta, pid: null, engine: 'claude', cwd, settings, mode, title, customTitle: true, forkedFrom: { id, uuid } };
+    this._saveMeta();
+    return this._spawn({ id: newId, settings, cwd, mode, resumed: true, title });
   }
 
   interrupt(id) {
