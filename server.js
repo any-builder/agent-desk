@@ -76,14 +76,16 @@ app.get('/api/sessions/:id/messages', (req, res) => {
   if (live && live.status !== 'exited' && live.status !== 'error' && live.events.length) {
     return res.json({ id: live.id, engine: live.engine || 'claude', title: live.title || '', cwd: live.cwd, model: live.model || '', permMode: live.permissionMode, events: [] });
   }
+  // read-only views must show the user-renamed title, not the transcript's
+  const customTitle = customTitleMap()[req.params.id];
   const data = history.getMessages(req.params.id);
   // same slimming as live attach: tool outputs ship as capped previews,
   // full text fetched on expand — a 23MB transcript must not ship whole
-  if (data) return res.json({ ...data, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null, events: data.events.map(slimEvent) });
+  if (data) return res.json({ ...data, title: customTitle || data.title, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null, events: data.events.map(slimEvent) });
   const meta = manager.meta[req.params.id];
   if (meta && meta.codexThreadId) {
     const byThread = history.getMessages(meta.codexThreadId);
-    if (byThread) return res.json({ ...byThread, id: req.params.id, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null });
+    if (byThread) return res.json({ ...byThread, id: req.params.id, title: customTitle || byThread.title, forkedFrom: (manager.meta[req.params.id] || {}).forkedFrom || null });
   }
   // Freshly created sessions have no transcript file yet (the CLI writes it
   // after the first turn): serve empty history, the live attach replay covers it.
