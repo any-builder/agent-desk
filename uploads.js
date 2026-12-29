@@ -13,6 +13,30 @@ const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif
 const MAX_IMAGES = 6;
 const MAX_B64 = 8e6; // ~6MB binary per image, matching the API's vision limit
 
+// Intrinsic dimensions from the image header, so the UI can reserve the
+// exact box before load — unsized imgs in prepended history chunks grow
+// after scroll compensation and visibly jump the viewport.
+function imageDims(b) {
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b.length > 10 && b.toString('latin1', 0, 3) === 'GIF') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  if (b.length > 30 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') {
+    const four = b.toString('latin1', 12, 16);
+    if (four === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+    if (four === 'VP8L') { const n = b.readUInt32LE(21); return { w: (n & 0x3fff) + 1, h: ((n >> 14) & 0x3fff) + 1 }; }
+    if (four === 'VP8X') return { w: b.readUIntLE(24, 3) + 1, h: b.readUIntLE(27, 3) + 1 };
+  }
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+      i += 2 + b.readUInt16BE(i + 2);
+    }
+  }
+  return null;
+}
+
 function fileFor(mediaType, b64) {
   const ext = IMAGE_TYPES[mediaType];
   if (!ext || typeof b64 !== 'string' || !b64 || b64.length > MAX_B64) return null;
@@ -29,8 +53,10 @@ function save(images) {
     const f = im && fileFor(im.mediaType, im.data);
     if (!f) continue;
     fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    if (!fs.existsSync(f.file)) fs.writeFileSync(f.file, Buffer.from(im.data, 'base64'));
-    out.push({ name: String(im.name || 'image'), mediaType: im.mediaType, data: im.data, path: f.file, url: f.url });
+    const buf = Buffer.from(im.data, 'base64');
+    if (!fs.existsSync(f.file)) fs.writeFileSync(f.file, buf);
+    const d = imageDims(buf) || {};
+    out.push({ name: String(im.name || 'image'), mediaType: im.mediaType, data: im.data, path: f.file, url: f.url, w: d.w, h: d.h });
   }
   return out;
 }
@@ -62,9 +88,10 @@ function slimContent(content, queue) {
     let url = queue && queue.length ? queue.shift() : null;
     if (url) alias(url, b.source.media_type, b.source.data);
     else url = urlFor(b.source.media_type, b.source.data);
-    return url ? { type: 'image', url, name: 'image' } : { type: 'image' };
+    const d = imageDims(Buffer.from(b.source.data, 'base64')) || {};
+    return url ? { type: 'image', url, name: 'image', w: d.w, h: d.h } : { type: 'image', w: d.w, h: d.h };
   });
   return changed ? out : content;
 }
 
-module.exports = { save, urlFor, slimContent, UPLOAD_DIR };
+module.exports = { save, urlFor, slimContent, imageDims, UPLOAD_DIR };

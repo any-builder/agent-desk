@@ -188,7 +188,21 @@ function getCodexMessages(id, file) {
       const imgs = [];
       for (const c of p.content || []) {
         const m = c && c.type === 'input_image' && typeof c.image_url === 'string' && /^data:(image\/[a-z+]+);base64,(.+)$/.exec(c.image_url);
-        if (m) imgs.push({ url: uploads.urlFor(m[1], m[2]) || undefined, name: 'image' });
+        if (!m) continue;
+        const url = uploads.urlFor(m[1], m[2]);
+        const im = { url: url || undefined, name: 'image' };
+        if (url) {
+          // reserve the box before load: read dims from the stored file header
+          let fd = null;
+          try {
+            fd = fs.openSync(path.join(uploads.UPLOAD_DIR, path.basename(url)), 'r');
+            const buf = Buffer.alloc(256 * 1024);
+            const n = fs.readSync(fd, buf, 0, buf.length, 0);
+            const d = uploads.imageDims(buf.slice(0, n));
+            if (d) { im.w = d.w; im.h = d.h; }
+          } catch {} finally { if (fd != null) try { fs.closeSync(fd); } catch {} }
+        }
+        imgs.push(im);
       }
       if (imgs.length) ev.images = imgs;
       push(ev);

@@ -497,7 +497,7 @@ class Manager {
     if (s.engine === 'codex') {
       // codex exec never echoes user messages — record it in the buffer so
       // reopen/replay shows the conversation's user side too
-      this.emit(s, { k: 'user', uuid: 'cxu_' + s.id + '_' + Date.now(), content: text, images: saved.map(({ url, name }) => ({ url, name })), ts: new Date().toISOString() });
+      this.emit(s, { k: 'user', uuid: 'cxu_' + s.id + '_' + Date.now(), content: text, images: saved.map(({ url, name, w, h }) => ({ url, name, w, h })), ts: new Date().toISOString() });
       const proc = codex.spawnTurn(s, text, saved.map(i => i.path));
       let buf = '';
       proc.stdout.on('data', d => {

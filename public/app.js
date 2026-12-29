@@ -89,17 +89,45 @@ const lazyIO = ('IntersectionObserver' in window) ? new IntersectionObserver(ent
     if (en.isIntersecting) { renderLazyMd(en.target); lazyIO.unobserve(en.target); }
   }
 }, { root: null, rootMargin: '400px 0px' }) : null;
+// WebKit has no scroll anchoring, and writing scrollTop mid-fling fights the
+// momentum animation (visible jump). Instead absorb above-viewport growth in
+// a top spacer: content shifts down by exactly the growth, scroll position
+// untouched, so the fling keeps running smoothly. The spacer collapses as the
+// user approaches the top so no blank gap ever shows there.
+const anchorSpacer = el('div');
+anchorSpacer.id = 'anchor-spacer';
+$('#messages').prepend(anchorSpacer);
+let spacerH = 0;
+function anchorGrow(d) {
+  if (!d) return;
+  spacerH += d;
+  anchorSpacer.style.height = spacerH + 'px';
+}
 function renderLazyMd(node) {
   const text = node._mdText;
   if (text == null) return;
   node._mdText = null;
+  const box = $('#messages');
+  const beforeH = box.scrollHeight;
   const md = renderMarkdown(text);
   node.innerHTML = md.innerHTML;
   bindCodeCopy(node);
   renderMermaidIn(node);
   node.removeAttribute('data-lazy');
+  keepAnchor(box, beforeH, node);
   if (S && S.nearBottom) scrollBottom();
   scheduleUserNav();
+}
+// WebKit has no scroll anchoring: content growing above the viewport shifts
+// the view (mobile scroll-up jumps). Compensate only when the grown node sits
+// entirely above the viewport top — never move what the user is looking at.
+function keepAnchor(box, beforeH, node) {
+  if (!box || !node) return;
+  const delta = box.scrollHeight - beforeH;
+  if (!delta) return;
+  const base = box.getBoundingClientRect().top;
+  const top = node.getBoundingClientRect().top - base + box.scrollTop;
+  if (top + node.offsetHeight <= box.scrollTop + 1) anchorGrow(delta);
 }
 function renderMarkdown(text) {
   const clean = DOMPurify.sanitize(marked.parse(text || ''), { ADD_ATTR: ['target'] });
@@ -120,6 +148,43 @@ function renderMarkdown(text) {
   });
   div.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
   return div;
+}
+
+// ---------------- scroll diagnostics (?scrolldebug=1) ----------------
+// Real-device jump hunting: ring buffer of scroll/resize/growth events with
+// scrollTop/scrollHeight/spacer/viewport heights, shown in a fixed overlay.
+const SCROLL_DEBUG = new URLSearchParams(location.search).has('scrolldebug');
+const dbgLog = [];
+function dbg(type, extra) {
+  if (!SCROLL_DEBUG) return;
+  const box = $('#messages');
+  dbgLog.push([Math.round(performance.now()), type,
+    box ? Math.round(box.scrollTop) : -1, box ? Math.round(box.scrollHeight) : -1,
+    Math.round(spacerH), Math.round(window.innerHeight),
+    window.visualViewport ? Math.round(window.visualViewport.height) : -1, extra || '']);
+  if (dbgLog.length > 60) dbgLog.shift();
+  dbgPaint();
+}
+let dbgEl = null;
+function dbgPaint() {
+  if (!dbgEl) {
+    dbgEl = el('pre');
+    dbgEl.id = 'scroll-debug';
+    document.body.appendChild(dbgEl);
+  }
+  dbgEl.textContent = 'spacer-v2 build=' + (serverBuild || '?') + '\n' +
+    dbgLog.map(r => r.join(' ')).join('\n');
+  dbgEl.scrollTop = dbgEl.scrollHeight; // newest events visible for screenshots
+}
+if (SCROLL_DEBUG) {
+  let dbgRaf = 0;
+  $('#messages').addEventListener('scroll', () => {
+    if (dbgRaf) return;
+    dbgRaf = requestAnimationFrame(() => { dbgRaf = 0; dbg('scroll'); });
+  }, { passive: true });
+  window.addEventListener('resize', () => dbg('resize'));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => dbg('vv-resize'));
+  setInterval(() => dbg('tick'), 1000);
 }
 
 // ---------------- state ----------------
@@ -502,12 +567,14 @@ async function loadHistoryThenAttach(id) {
 function resetChat() {
   if (lazyIO) $('#msg-container').querySelectorAll('[data-lazy]').forEach(n => lazyIO.unobserve(n));
   $('#msg-container').innerHTML = '';
+  spacerH = 0;
+  anchorSpacer.style.height = '0px';
   S = {
     uuids: new Set(), seenSeq: new Set(), msgs: new Map(), tools: new Map(), perms: new Map(),
     blockNodes: new Map(), dirty: new Set(), raf: 0,
     nearBottom: true, typing: null, titleSet: false, pendingUsers: [],
     tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, rowByUuid: new Map(),
-    pendingOlder: [], resultRows: [], justReset: true, liveOlder: null,
+    pendingOlder: [], resultRows: [], justReset: true, liveOlder: null, eagerAll: false,
   };
   renderTaskPanel();
   $('#jump-bottom').classList.remove('show');
@@ -706,7 +773,14 @@ function renderInitialEvents(events) {
   if (!fresh.length) return;
   // reach back to the last 3 user messages so the nav has anchors even when
   // the latest turn is very long (capped to keep the initial render small)
-  let cut = Math.max(0, fresh.length - TAIL_EVENTS);
+  // Sessions with few markdown text blocks render fully up front: no lazy
+  // growth during scroll means no compensation, no spacer, no momentum
+  // fights. Event count is a bad proxy (tool_result events render no row).
+  const textBlocks = fresh.filter(e =>
+    (e.k === 'assistant' && Array.isArray(e.content) && e.content.some(b => b.type === 'text' && b.text)) ||
+    (e.k === 'user' && isUserTextEv(e))).length;
+  S.eagerAll = textBlocks <= 300;
+  let cut = S.eagerAll ? 0 : Math.max(0, fresh.length - TAIL_EVENTS);
   let need = 3;
   for (let i = fresh.length - 1; i >= 0 && need > 0; i--) {
     if (isUserTextEv(fresh[i])) { need--; if (!need) { cut = Math.min(cut, i); break; } }
@@ -727,7 +801,7 @@ function prependOlder() {
 function renderOlderChunk(chunk) {
   const box = $('#messages');
   const container = $('#msg-container');
-  const prevH = box.scrollHeight, prevTop = box.scrollTop;
+  const prevH = box.scrollHeight;
   // Render into a holder that temporarily takes over the id. It must stay
   // ATTACHED: $() is document.querySelector and cannot see detached nodes —
   // a detached holder made every msgRow append throw on null, and the id was
@@ -759,7 +833,11 @@ function renderOlderChunk(chunk) {
     const anchor = rr.afterUuid && S.rowByUuid.get(rr.afterUuid);
     if (anchor && rr.row.previousSibling !== anchor) container.insertBefore(rr.row, anchor.nextSibling);
   }
-  box.scrollTop = prevTop + (box.scrollHeight - prevH);
+  const delta = box.scrollHeight - prevH;
+  // at the very top there is no fling to protect and no anchor above: keep
+  // the view by moving scrollTop (prepend only runs from the settle debounce)
+  if (box.scrollTop < 2) box.scrollTop += delta;
+  else anchorGrow(delta);
 }
 function replayAttached(events, olderCount, firstSeq) {
   if (!S) return;
@@ -839,7 +917,7 @@ function renderUser(ev) {
     for (const b of content) {
       if (b.type === 'tool_result') attachToolResult(b, ev.uuid);
       else if (b.type === 'text' && b.text) texts.push(b.text);
-      else if (b.type === 'image') imgs.push({ url: b.url, name: b.name });
+      else if (b.type === 'image') imgs.push({ url: b.url, name: b.name, w: b.w, h: b.h });
     }
     content = texts.join('\n');
   }
@@ -995,7 +1073,7 @@ function updateBlockNode(node, b) {
   if (b.type === 'text') {
     if (node._text === b.text) return;
     node._text = b.text;
-    if (b.final && lazyIO && !node._rendered) {
+    if (b.final && lazyIO && !node._rendered && !S.eagerAll) {
       node._mdText = b.text;
       node.setAttribute('data-lazy', '1');
       node.innerHTML = '';
@@ -1293,10 +1371,18 @@ async function addImage(file) {
 function prepareImage(file) {
   if (file.type === 'image/gif' && file.size <= 1.5e6) {
     return new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve({ mediaType: file.type, b64: r.result.split(',')[1], dataUrl: r.result });
-      r.onerror = () => reject(new Error('read'));
-      r.readAsDataURL(file);
+      const url = URL.createObjectURL(file);
+      const probe = new Image();
+      probe.onload = () => {
+        const w = probe.naturalWidth, h = probe.naturalHeight;
+        URL.revokeObjectURL(url);
+        const r = new FileReader();
+        r.onload = () => resolve({ mediaType: file.type, b64: r.result.split(',')[1], dataUrl: r.result, w, h });
+        r.onerror = () => reject(new Error('read'));
+        r.readAsDataURL(file);
+      };
+      probe.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      probe.src = url;
     });
   }
   return new Promise((resolve, reject) => {
@@ -1312,7 +1398,7 @@ function prepareImage(file) {
       let mediaType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
       let dataUrl = c.toDataURL(mediaType, 0.9);
       if (dataUrl.length > 2.5e6) { mediaType = 'image/jpeg'; dataUrl = c.toDataURL(mediaType, 0.85); }
-      resolve({ mediaType, b64: dataUrl.split(',')[1], dataUrl });
+      resolve({ mediaType, b64: dataUrl.split(',')[1], dataUrl, w, h });
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
     img.src = url;
@@ -1348,6 +1434,23 @@ function appendImages(node, imgs) {
   for (const im of imgs) {
     if (!im.url) { box.appendChild(el('span', 'img-missing', '[图片]')); continue; }
     const img = el('img');
+    // reserve the exact box before load: unsized imgs growing after a
+    // prepend's scroll compensation visibly jump the viewport on scroll-up
+    if (im.w && im.h) {
+      const s = Math.min(1, 220 / im.w, 220 / im.h);
+      img.style.width = Math.round(im.w * s) + 'px';
+      img.style.height = Math.round(im.h * s) + 'px';
+    } else if (!img.complete) {
+      // no dims known (old events): height 0 until load — compensate the
+      // growth if it lands above the viewport (WebKit has no scroll anchoring)
+      img.addEventListener('load', () => {
+        const box = $('#messages');
+        if (!box || !img.isConnected) return;
+        const base = box.getBoundingClientRect().top;
+        const top = img.getBoundingClientRect().top - base + box.scrollTop;
+        if (top + img.offsetHeight <= box.scrollTop + 1) anchorGrow(img.offsetHeight);
+      }, { once: true });
+    }
     img.src = im.url; img.alt = im.name || 'image'; img.loading = 'lazy';
     img.onclick = () => { lightboxImg.src = im.url; lightbox.classList.add('show'); };
     box.appendChild(img);
@@ -1369,7 +1472,7 @@ function doSend() {
   // optimistic user row: visible immediately, echo adopts it later
   const { row, content: node } = msgRow('user', new Date().toISOString());
   if (text) node.textContent = text;
-  if (imgs.length) appendImages(node, imgs.map(im => ({ url: im.dataUrl, name: im.name })));
+  if (imgs.length) appendImages(node, imgs.map(im => ({ url: im.dataUrl, name: im.name, w: im.w, h: im.h })));
   addUserEdit(row, text);
   // echo adopts the optimistic row: claude replays user messages, codex gets
   // a server-side user event — both match by text + image count
@@ -1479,7 +1582,18 @@ $('#messages').addEventListener('scroll', () => {
   // Debounce only — scrollend also fires between programmatic scroll frames,
   // which would re-trigger loads while an animation is still running.
   clearTimeout(olderLoadTimer);
-  olderLoadTimer = setTimeout(maybeLoadOlder, 150);
+  olderLoadTimer = setTimeout(() => {
+    // collapse the anchor spacer only once scrolling settles: writing
+    // scrollTop mid-fling fights WebKit momentum and jumps the view.
+    // scrollTop < spacerH means the viewport top is inside the artificial
+    // blank gap, so snapping to the true top removes the gap the user sees.
+    if (spacerH && box.scrollTop < spacerH) {
+      spacerH = 0;
+      anchorSpacer.style.height = '0px';
+      box.scrollTop = 0;
+    }
+    maybeLoadOlder();
+  }, 150);
   scheduleUserNav();
 });
 $('#jump-bottom').onclick = () => { S.nearBottom = true; scrollBottom(true); $('#jump-bottom').classList.remove('show'); };
@@ -1672,6 +1786,15 @@ document.addEventListener('click', e => {
 });
 
 // ---------------- boot ----------------
+if (SCROLL_DEBUG) {
+  ['anchorGrow', 'renderLazyMd', 'renderOlderChunk', 'keepAnchor'].forEach(n => {
+    const o = window[n];
+    window[n] = function (...a) { dbg(n); return o.apply(this, a); };
+  });
+  document.addEventListener('load', e => {
+    if (e.target.tagName === 'IMG') dbg('imgload', Math.round(e.target.getBoundingClientRect().top));
+  }, true);
+}
 connect();
 refreshSessions();
 fetch('/api/info').then(r => r.json()).then(d => {

@@ -128,6 +128,12 @@ body.chatting #btn-new-header { display: none; }
 }
 #search-clear:hover { background: var(--red); }
 mark { background: var(--yellow); color: var(--ink); padding: 0 2px; border-radius: 3px; }
+#scroll-debug {
+  position: fixed; left: 0; bottom: 0; z-index: 300; width: 100%; max-height: 42vh;
+  overflow: auto; margin: 0; padding: 6px 8px; pointer-events: none;
+  background: rgba(255, 250, 239, .92); border-top: 2px solid var(--ink);
+  font-family: var(--font-mono); font-size: 9.5px; line-height: 1.45; white-space: pre;
+}
 #active-section .section-title:first-child { margin-top: 0; }
 #active-section:empty + .section-title { margin-top: 0; }
 .section-title {

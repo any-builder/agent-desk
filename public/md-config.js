@@ -58,16 +58,28 @@ function renderMermaidIn(root) {
       const wrap = code.closest('.codeblock');
       const src = code.textContent;
       mermaid.render('mmd' + (mmdSeq++), src).then(r => {
-        const box = document.createElement('div');
-        box.className = 'mermaid-diagram';
-        box.innerHTML = r.svg;
+        const diag = document.createElement('div');
+        diag.className = 'mermaid-diagram';
+        diag.innerHTML = r.svg;
         // keep the codeblock chrome (lang head + copy) in chat; copy the source
-        pre.replaceWith(box);
+        const sc = document.getElementById('messages');
+        const beforeH = sc ? sc.scrollHeight : 0;
+        pre.replaceWith(diag);
+        // async swap can grow content above the viewport; WebKit won't anchor
+        if (sc) {
+          const delta = sc.scrollHeight - beforeH;
+          const base = sc.getBoundingClientRect().top;
+          const top = diag.getBoundingClientRect().top - base + sc.scrollTop;
+          if (delta && top + diag.offsetHeight <= sc.scrollTop + 1) {
+            if (typeof anchorGrow === 'function') anchorGrow(delta);
+            else sc.scrollTop += delta;
+          }
+        }
         const btn = wrap && wrap.querySelector('.codeblock-copy');
         if (btn && typeof copyText === 'function') btn.onclick = () => copyText(src, btn);
-        box.style.cursor = 'zoom-in';
-        box.title = '点击放大查看';
-        box.onclick = () => openDiagramViewer(box.querySelector('svg'));
+        diag.style.cursor = 'zoom-in';
+        diag.title = '点击放大查看';
+        diag.onclick = () => openDiagramViewer(diag.querySelector('svg'));
       }).catch(() => {});
     });
   }).catch(() => { codes.forEach(c => { c._mmdRendered = false; }); });
