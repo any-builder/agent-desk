@@ -399,6 +399,9 @@ function setExportMode(on) {
   document.body.classList.toggle('selecting', on);
   // selecting replaces composing: hide the input box while picking messages
   $('#composer').style.display = on ? 'none' : '';
+  const sb = $('#btn-share');
+  sb.textContent = on ? '× 取消' : '⤴ 分享';
+  sb.title = on ? '退出选择模式' : '选择消息，生成免登录分享页';
   document.querySelectorAll('#msg-container .msg.selected').forEach(n => n.classList.remove('selected'));
   updateExportBar();
 }

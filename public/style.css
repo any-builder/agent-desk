@@ -513,7 +513,15 @@ body.selecting #msg-container .msg-assistant.selected::before {
 }
 /* ---------- public share snapshot page ---------- */
 body.share-page #view-home { display: block; }
-body.share-page #app-header { position: sticky; top: 0; }
+body.share-page #app-header { position: sticky; top: 0; gap: 8px; padding: 8px 12px; min-height: 44px; }
+body.share-page .logo { font-size: 15px; min-width: 0; }
+body.share-page #share-expiry {
+  font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw;
+}
+@media (max-width: 640px) {
+  body.share-page .logo small { display: none; }
+  body.share-page #share-expiry { max-width: 46vw; }
+}
 body.share-page #msg-container { padding-bottom: 40px; }
 
 /* ---------- modal ---------- */
