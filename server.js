@@ -100,6 +100,7 @@ function shareShell(title, bodyHtml, snapJson) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${title} · agent-desk 分享</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='1' width='14' height='14' rx='2' fill='%2327ccf3' stroke='%23141111' stroke-width='2'/><rect x='5' y='5' width='2' height='2' fill='%23141111'/><rect x='9' y='5' width='2' height='2' fill='%23141111'/><rect x='5' y='10' width='6' height='2' fill='%23141111'/></svg>">
 <link rel="stylesheet" href="/s/assets/style.css">
 <link rel="stylesheet" href="/s/assets/vendor/hljs.css">
 <link rel="stylesheet" href="/s/assets/vendor/katex/katex.min.css">
