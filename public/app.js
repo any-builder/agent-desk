@@ -349,6 +349,74 @@ async function loadDirs() {
 }
 
 // ---------------- home ----------------
+// ---------------- message export (public share snapshot) ----------------
+let exportMode = false;
+const exportSel = new Set();
+const exportBar = el('div');
+exportBar.id = 'export-bar';
+document.body.appendChild(exportBar);
+function updateExportBar(result) {
+  exportBar.innerHTML = '';
+  exportBar.classList.toggle('show', exportMode);
+  if (!exportMode) return;
+  if (result) {
+    const input = el('input', 'export-url');
+    input.readOnly = true; input.value = result.url;
+    const copy = el('button', 'btn btn-sm btn-pink', '复制');
+    copy.type = 'button';
+    copy.onclick = () => copyText(result.url, copy);
+    const close = el('button', 'btn btn-sm', '完成');
+    close.type = 'button';
+    close.onclick = () => setExportMode(false);
+    const note = el('span', 'export-count', '12h 有效');
+    exportBar.append(note, input, copy, close);
+    return;
+  }
+  const count = el('span', 'export-count', '已选 ' + exportSel.size + ' 条');
+  const gen = el('button', 'btn btn-sm btn-pink', '生成分享页');
+  gen.type = 'button';
+  gen.disabled = !exportSel.size;
+  gen.onclick = async () => {
+    gen.disabled = true;
+    try {
+      const r = await fetch('/api/share', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: current.id, uuids: [...exportSel], ttlHours: 12 }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || '生成失败');
+      updateExportBar(d);
+    } catch (e) { toast(e.message); gen.disabled = false; }
+  };
+  const cancel = el('button', 'btn btn-sm', '取消');
+  cancel.type = 'button';
+  cancel.onclick = () => setExportMode(false);
+  exportBar.append(count, gen, cancel);
+}
+function setExportMode(on) {
+  exportMode = on;
+  exportSel.clear();
+  document.body.classList.toggle('selecting', on);
+  // selecting replaces composing: hide the input box while picking messages
+  $('#composer').style.display = on ? 'none' : '';
+  document.querySelectorAll('#msg-container .msg.selected').forEach(n => n.classList.remove('selected'));
+  updateExportBar();
+}
+$('#btn-share').onclick = () => setExportMode(!exportMode);
+// capture phase so selecting swallows clicks meant for links/buttons inside rows
+$('#msg-container').addEventListener('click', e => {
+  if (!exportMode) return;
+  const row = e.target.closest('.msg-user, .msg-assistant');
+  if (!row) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const uuid = uuidOfRow(row);
+  if (!uuid) return;
+  if (exportSel.has(uuid)) { exportSel.delete(uuid); row.classList.remove('selected'); }
+  else { exportSel.add(uuid); row.classList.add('selected'); }
+  updateExportBar();
+}, true);
+
 // ---------------- session search ----------------
 let searchResults = null; // Map id -> hit while a query is active
 let searchQuery = '';
@@ -571,6 +639,7 @@ function highlightIn(row, q) {
   catch { try { mark.appendChild(range.extractContents()); range.insertNode(mark); } catch {} }
 }
 function goHome() {
+  setExportMode(false);
   if (current && !current.readOnly) sendWS({ t: 'detach', id: current.id });
   current = null; S = null;
   document.body.classList.remove('chatting');
@@ -643,6 +712,7 @@ async function loadHistoryThenAttach(id) {
   afterRender(true);
 }
 function resetChat() {
+  setExportMode(false);
   if (lazyIO) $('#msg-container').querySelectorAll('[data-lazy]').forEach(n => lazyIO.unobserve(n));
   $('#msg-container').innerHTML = '';
   spacerH = 0;
@@ -1733,11 +1803,6 @@ $('#logo-home').onclick = goHome;
 $('#btn-back').onclick = goHome;
 $('#chat-title').onclick = editChatTitle;
 $('#btn-stop').onclick = () => { if (current) sendWS({ t: 'interrupt', id: current.id }); };
-$('#btn-share').onclick = () => {
-  if (!current) return;
-  const id = shareIdFor(current.info || current.meta) || current.id;
-  copyText(location.origin + '/?s=' + encodeURIComponent(id), $('#btn-share'));
-};
 $('#btn-exit').onclick = () => {
   if (!current) return;
   const st = current.info && current.info.status;

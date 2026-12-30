@@ -483,6 +483,39 @@ mark.share-hl { background: var(--yellow); color: var(--ink); padding: 0 2px; bo
 #lightbox img { max-width: 95vw; max-height: 92vh; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, .5); }
 .msg-images .img-missing { border: var(--border); border-radius: 6px; padding: 6px 10px; color: var(--muted); font-size: 12px; }
 
+/* ---------- message export selection ---------- */
+/* checkbox on the left of each selectable row; tick when selected */
+body.selecting #msg-container .msg-user,
+body.selecting #msg-container .msg-assistant { cursor: pointer; position: relative; padding-left: 32px; }
+body.selecting #msg-container .msg-user::before,
+body.selecting #msg-container .msg-assistant::before {
+  content: ''; position: absolute; left: 4px; top: 12px;
+  width: 18px; height: 18px; box-sizing: border-box;
+  border: 2px solid var(--ink); border-radius: 4px; background: var(--paper);
+}
+body.selecting #msg-container .msg-user.selected::before,
+body.selecting #msg-container .msg-assistant.selected::before {
+  content: '✓'; background: var(--cyan);
+  font-size: 13px; font-weight: 700; line-height: 15px; text-align: center;
+}
+#export-bar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 160;
+  display: none; align-items: center; gap: 10px; max-width: 92vw;
+  background: var(--paper); border: var(--border); border-radius: 10px;
+  box-shadow: var(--shadow-lg); padding: 8px 12px;
+}
+#export-bar.show { display: flex; }
+#export-bar .export-count { font-family: var(--font-mono); font-size: 12px; font-weight: 700; white-space: nowrap; }
+#export-bar input.export-url {
+  width: 320px; max-width: 40vw; border: 1.5px solid var(--ink); border-radius: 6px;
+  padding: 4px 8px; font-family: var(--font-mono); font-size: 11px; background: var(--cream);
+}
+/* ---------- public share snapshot page ---------- */
+body.share-page #view-home { display: block; }
+body.share-page #app-header { position: sticky; top: 0; }
+body.share-page #msg-container { padding-bottom: 40px; }
+
 /* ---------- modal ---------- */
 #modal-overlay {
   position: fixed; inset: 0; z-index: 100;

@@ -1,4 +1,7 @@
 // Shared marked setup for the chat and the /doc viewer (load right after marked).
+// Asset base follows this script's own URL so the public share page can load
+// the same pipeline from /s/assets/ without touching whitelisted root paths.
+const MD_BASE = ((document.currentScript && document.currentScript.src) || '').replace(/md-config\.js(\?.*)?$/, '') || '/';
 marked.setOptions({ gfm: true, breaks: true });
 // GFM single-tilde strikethrough mangles technical prose: the "~" in "~59×"
 // pairs with the "~" in "444~468" and strikes everything between. Require ~~
@@ -35,7 +38,7 @@ function ensureMermaid() {
   if (!mermaidPromise) {
     mermaidPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = '/vendor/mermaid.min.js';
+      s.src = MD_BASE + 'vendor/mermaid.min.js';
       s.onload = () => { initMermaid(); resolve(); };
       s.onerror = () => { mermaidPromise = null; reject(new Error('mermaid load failed')); };
       document.head.appendChild(s);

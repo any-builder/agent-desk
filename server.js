@@ -7,6 +7,7 @@ const fs = require('fs');
 const { WebSocketServer } = require('ws');
 const { Manager, listSettings, slimEvent } = require('./manager');
 const history = require('./history');
+const shares = require('./shares');
 
 const PORT = process.env.PORT || 7801;
 const BUILD = String(Date.now()); // lets long-lived tabs detect a server/code restart
@@ -50,6 +51,95 @@ app.get('/api/search', async (req, res) => {
 });
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+// ---------------- public message exports ----------------
+// Selected messages frozen into a login-free page (/s/<token>, 12h default).
+// The portal whitelists /s/, /uploads/ and /fonts/ for these pages.
+const SHARE_ASSETS = new Set([
+  'style.css', 'md-config.js', 'share-view.js',
+  'vendor/marked.min.js', 'vendor/purify.min.js', 'vendor/highlight.min.js', 'vendor/hljs.css',
+  'vendor/katex/katex.min.js', 'vendor/katex/katex.min.css', 'vendor/mermaid.min.js',
+]);
+app.get('/s/assets/*splat', (req, res) => {
+  const p = (req.params.splat || []).join('/');
+  if (!SHARE_ASSETS.has(p)) return res.status(404).end();
+  res.sendFile(path.join(__dirname, 'public', p));
+});
+
+function shareBaseUrl() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'deploy.json'), 'utf8')).baseUrl || ''; }
+  catch { return ''; }
+}
+
+app.post('/api/share', (req, res) => {
+  const { sessionId, uuids, ttlHours } = req.body || {};
+  if (!sessionId || !Array.isArray(uuids) || !uuids.length) return res.status(400).json({ error: '缺少 sessionId/uuids' });
+  if (uuids.length > 200) return res.status(400).json({ error: '一次最多 200 条消息' });
+  const live = manager.sessions.get(sessionId);
+  let events = live ? live.events : null;
+  let title = live ? live.title : '';
+  if (!events) {
+    const meta = manager.meta[sessionId] || {};
+    const data = history.getMessages(sessionId) || (meta.codexThreadId ? history.getMessages(meta.codexThreadId) : null);
+    if (!data) return res.status(404).json({ error: '会话不存在' });
+    events = data.events;
+    title = data.title;
+  }
+  title = customTitleMap()[sessionId] || title;
+  const want = new Set(uuids);
+  const picked = events.filter(e => want.has(e.uuid)).map(slimEvent);
+  if (!picked.length) return res.status(400).json({ error: '未选中任何可分享的消息' });
+  const snap = shares.create({ title, source: { id: sessionId, title }, events: picked, ttlHours });
+  res.json({ id: snap.id, url: shareBaseUrl() + '/s/' + snap.id, expiresAt: snap.expiresAt });
+});
+
+function shareShell(title, bodyHtml, snapJson) {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title} · agent-desk 分享</title>
+<link rel="stylesheet" href="/s/assets/style.css">
+<link rel="stylesheet" href="/s/assets/vendor/hljs.css">
+<link rel="stylesheet" href="/s/assets/vendor/katex/katex.min.css">
+</head>
+<body class="share-page">
+${bodyHtml}
+${snapJson ? '<script id="snap" type="application/json">' + snapJson.replace(/</g, '\\u003c') + '</script>' : ''}
+<script src="/s/assets/vendor/marked.min.js"></script>
+<script src="/s/assets/vendor/katex/katex.min.js"></script>
+<script src="/s/assets/md-config.js"></script>
+<script src="/s/assets/vendor/purify.min.js"></script>
+<script src="/s/assets/vendor/highlight.min.js"></script>
+<script src="/s/assets/share-view.js"></script>
+</body>
+</html>`;
+}
+
+app.get('/s/:id', (req, res) => {
+  const snap = shares.get(req.params.id);
+  if (!snap) {
+    return res.status(410).type('html').send(shareShell('链接已过期',
+      '<div class="container"><div class="empty-note">分享链接已过期或不存在（默认有效期 12 小时）。</div></div>', null));
+  }
+  const body = `
+<header id="app-header">
+  <div class="logo"><svg class="logo-pixel" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#27ccf3" stroke="#141111" stroke-width="2"/><rect x="5" y="5" width="2" height="2" fill="#141111"/><rect x="9" y="5" width="2" height="2" fill="#141111"/><rect x="5" y="10" width="6" height="2" fill="#141111"/></svg>
+  AGENT-DESK <small>分享快照</small></div>
+  <div id="header-spacer"></div>
+  <span id="share-expiry" class="chip chip-plain"></span>
+</header>
+<main id="view-home" style="display:block">
+  <div class="container">
+    <div class="section-title">${snap.title.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</div>
+    <div id="msg-container"></div>
+  </div>
+</main>`;
+  res.type('html').send(shareShell(snap.title, body, JSON.stringify(snap)));
+});
+
+setInterval(() => shares.purge(), 3600e3).unref();
 
 app.get('/api/sessions', (req, res) => {
   const active = manager.activeInfos();
