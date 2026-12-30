@@ -484,17 +484,19 @@ mark.share-hl { background: var(--yellow); color: var(--ink); padding: 0 2px; bo
 .msg-images .img-missing { border: var(--border); border-radius: 6px; padding: 6px 10px; color: var(--muted); font-size: 12px; }
 
 /* ---------- message export selection ---------- */
-/* checkbox on the left of each selectable row; tick when selected */
+/* checkbox lives UNDER the avatar (same column), so entering selection
+   never changes row width or reflows the conversation */
 body.selecting #msg-container .msg-user,
-body.selecting #msg-container .msg-assistant { cursor: pointer; position: relative; padding-left: 32px; }
-body.selecting #msg-container .msg-user::before,
-body.selecting #msg-container .msg-assistant::before {
-  content: ''; position: absolute; left: 4px; top: 12px;
+body.selecting #msg-container .msg-assistant { cursor: pointer; }
+body.selecting #msg-container .msg-avatar { position: relative; }
+body.selecting #msg-container .msg-user .msg-avatar::after,
+body.selecting #msg-container .msg-assistant .msg-avatar::after {
+  content: ''; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
   width: 18px; height: 18px; box-sizing: border-box;
   border: 2px solid var(--ink); border-radius: 4px; background: var(--paper);
 }
-body.selecting #msg-container .msg-user.selected::before,
-body.selecting #msg-container .msg-assistant.selected::before {
+body.selecting #msg-container .msg-user.selected .msg-avatar::after,
+body.selecting #msg-container .msg-assistant.selected .msg-avatar::after {
   content: '✓'; background: var(--cyan);
   font-size: 13px; font-weight: 700; line-height: 15px; text-align: center;
 }

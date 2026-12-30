@@ -394,11 +394,18 @@ function updateExportBar(result) {
   exportBar.append(count, gen, cancel);
 }
 function setExportMode(on) {
+  const box = $('#messages');
+  const keepScroll = box.scrollTop;
   exportMode = on;
   exportSel.clear();
   document.body.classList.toggle('selecting', on);
   // selecting replaces composing: hide the input box while picking messages
   $('#composer').style.display = on ? 'none' : '';
+  // hiding/showing the composer resizes the scroll container; WebKit has no
+  // scroll anchoring, so restore the position explicitly (also after layout)
+  if (S) S.nearBottom = false;
+  box.scrollTop = keepScroll;
+  requestAnimationFrame(() => { box.scrollTop = keepScroll; });
   const sb = $('#btn-share');
   sb.textContent = on ? '× 取消' : '⤴ 分享';
   sb.title = on ? '退出选择模式' : '选择消息，生成免登录分享页';
@@ -885,6 +892,8 @@ function updateComposerState() {
 
 // ---------------- message rendering ----------------
 function scrollBottom(force) {
+  // picking messages is reading: never yank the view to the bottom
+  if (exportMode) return;
   const box = $('#messages');
   if (force || S.nearBottom) box.scrollTop = box.scrollHeight;
 }
@@ -1798,7 +1807,7 @@ $('#messages').addEventListener('scroll', () => {
 });
 $('#jump-bottom').onclick = () => { S.nearBottom = true; scrollBottom(true); $('#jump-bottom').classList.remove('show'); };
 if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', () => { if (S && S.nearBottom) scrollBottom(true); });
+  window.visualViewport.addEventListener('resize', () => { if (S && S.nearBottom && !exportMode) scrollBottom(true); });
 }
 
 // ---------------- header / nav ----------------
