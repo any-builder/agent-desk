@@ -368,6 +368,17 @@ button.chip-mode:disabled, button.chip-model:disabled { cursor: default; opacity
   display: none;
 }
 #jump-bottom.show { display: block; }
+/* lighter than jump-bottom: its jump span is only the current message */
+#jump-top {
+  position: absolute; left: 18px; bottom: 14px; z-index: 5;
+  width: 34px; height: 34px; padding: 0;
+  border: 1.5px solid var(--ink); border-radius: 8px;
+  background: color-mix(in srgb, var(--paper) 85%, transparent);
+  box-shadow: 2px 2px 0 var(--ink); color: var(--muted);
+  display: none; align-items: center; justify-content: center;
+}
+#jump-top.show { display: flex; }
+#jump-top svg { display: block; }
 #user-nav { position: absolute; top: 10px; right: 14px; z-index: 6; display: none; flex-direction: column; gap: 6px; }
 #user-nav.show { display: flex; }
 #user-nav button {

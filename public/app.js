@@ -902,6 +902,7 @@ function afterRender(force) {
   if (!S) return;
   scrollBottom(force);
   scheduleUserNav();
+  updateJumpTop();
 }
 function msgRow(kind, ts, uuid) {
   const row = el('div', 'msg msg-' + kind);
@@ -1791,6 +1792,7 @@ $('#messages').addEventListener('scroll', () => {
   // the momentum animation, which then snaps the view to the very top.
   // Debounce only — scrollend also fires between programmatic scroll frames,
   // which would re-trigger loads while an animation is still running.
+  updateJumpTop();
   clearTimeout(olderLoadTimer);
   olderLoadTimer = setTimeout(() => {
     // collapse the anchor spacer only once scrolling settles: writing
@@ -1807,6 +1809,32 @@ $('#messages').addEventListener('scroll', () => {
   scheduleUserNav();
 });
 $('#jump-bottom').onclick = () => { S.nearBottom = true; scrollBottom(true); $('#jump-bottom').classList.remove('show'); };
+// long replies end at the bottom; offer a jump back to where the current
+// message starts so reading can begin at its top
+function updateJumpTop() {
+  const btn = $('#jump-top');
+  if (!S) { btn.classList.remove('show'); return; }
+  const box = $('#messages');
+  const st = box.scrollTop;
+  const base = box.getBoundingClientRect().top;
+  let target = null;
+  for (const r of document.querySelectorAll('#msg-container > .msg')) {
+    const top = r.getBoundingClientRect().top - base + st;
+    if (top <= st + 40) target = { r, top };
+    else break;
+  }
+  const show = !!target && (st - target.top) > 120 && target.r.offsetHeight > box.clientHeight * 0.9;
+  S.jumpTopRow = show ? target.r : null;
+  btn.classList.toggle('show', show);
+}
+$('#jump-top').onclick = () => {
+  const r = S && S.jumpTopRow;
+  if (!r) return;
+  const box = $('#messages');
+  const top = r.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  box.scrollTo({ top: Math.max(0, top - 12), behavior: 'smooth' });
+  $('#jump-top').classList.remove('show');
+};
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', () => { if (S && S.nearBottom && !exportMode) scrollBottom(true); });
 }
