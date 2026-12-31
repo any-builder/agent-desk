@@ -87,7 +87,12 @@ app.post('/api/share', (req, res) => {
   }
   title = customTitleMap()[sessionId] || title;
   const want = new Set(uuids);
-  const picked = events.filter(e => want.has(e.uuid)).map(slimEvent);
+  // one UI reply row can span several assistant events (thinking / text /
+  // tool_use) sharing a messageId but carrying distinct uuids; the row is
+  // keyed by the first one, so expand the selection to the whole reply
+  const first = events.filter(e => want.has(e.uuid));
+  const mids = new Set(first.filter(e => e.k === 'assistant' && e.messageId).map(e => e.messageId));
+  const picked = events.filter(e => want.has(e.uuid) || (e.k === 'assistant' && mids.has(e.messageId))).map(slimEvent);
   if (!picked.length) return res.status(400).json({ error: '未选中任何可分享的消息' });
   const snap = shares.create({ title, source: { id: sessionId, title }, events: picked, ttlHours });
   res.json({ id: snap.id, url: shareBaseUrl() + '/s/' + snap.id, expiresAt: snap.expiresAt });

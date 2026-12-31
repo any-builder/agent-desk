@@ -892,8 +892,9 @@ function updateComposerState() {
 
 // ---------------- message rendering ----------------
 function scrollBottom(force) {
-  // picking messages is reading: never yank the view to the bottom
-  if (exportMode) return;
+  // picking messages is reading: no AUTO yank to the bottom, but explicit
+  // jumps (the "new messages" pill) still work while selecting
+  if (exportMode && !force) return;
   const box = $('#messages');
   if (force || S.nearBottom) box.scrollTop = box.scrollHeight;
 }
